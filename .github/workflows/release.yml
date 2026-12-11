@@ -1,0 +1,141 @@
+name: release
+
+# Binaries for macOS, Windows and Linux, on a version tag or by hand. The Android agent is built
+# once, on Linux, and every target embeds that same jar: `--version` names the agent, and two
+# different agent builds push over each other on a device.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # build.rs compiles agent/android with the runner's JDK and Android SDK. Only the jar is wanted.
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the Android agent
+        run: |
+          cargo build -p flint
+          jar=$(find target/debug/build -name flint-agent.jar -size +0 | head -1)
+          # Empty means javac or the SDK was missing, and the binary would refuse Android.
+          test -n "$jar"
+          cp "$jar" flint-agent.jar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flint-agent
+          path: flint-agent.jar
+
+  linux:
+    needs: agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: flint-agent
+          path: agent
+      # Static musl, no build id, unwind tables removed: the release the benchmark measures.
+      - name: Build
+        env:
+          FLINT_AGENT_JAR: ${{ github.workspace }}/agent/flint-agent.jar
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools lld binutils
+          sh bench/ci/build-linux.sh flint-x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flint-x86_64-unknown-linux-musl
+          path: flint-x86_64-unknown-linux-musl
+
+  macos:
+    needs: agent
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple silicon on the arm64 image, Intel on the Intel one: an arm64 runner is in
+          # shorter supply and a queued job can go unacquired.
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: flint-agent
+          path: agent
+      - name: Build
+        env:
+          FLINT_AGENT_JAR: ${{ github.workspace }}/agent/flint-agent.jar
+        run: |
+          cargo build --release -p flint --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/flint flint-${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flint-${{ matrix.target }}
+          path: flint-${{ matrix.target }}
+
+  windows:
+    needs: agent
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: flint-agent
+          path: agent
+      - name: Build
+        env:
+          FLINT_AGENT_JAR: ${{ github.workspace }}/agent/flint-agent.jar
+        run: |
+          cargo build --release -p flint
+          copy target\release\flint.exe flint-x86_64-pc-windows-msvc.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flint-x86_64-pc-windows-msvc
+          path: flint-x86_64-pc-windows-msvc.exe
+
+  # A tag gets a release. A manual run leaves the five binaries as artifacts of that run.
+  publish:
+    needs: [linux, macos, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # A rerun of the same tag replaces the assets instead of failing on an existing release.
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          fi
