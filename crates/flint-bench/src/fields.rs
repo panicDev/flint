@@ -153,32 +153,44 @@ pub fn relative_chart_svg(field: &str, times: &[(String, Option<f64>)], base: &s
     let max = rows.iter().filter_map(|r| r.1).fold(1.0_f64, f64::max);
     // Inset from its own background: an image follows the system's theme, not the page's, so
     // it brings the surface its text was chosen for.
-    let pad = 16.0;
-    let (label_w, chart_w, bar_h, gap, top) = (pad + 140.0, 470.0, 18.0, 8.0, pad + 58.0);
-    let width = label_w + chart_w + 90.0 + pad;
-    let height = top + rows.len() as f64 * (bar_h + gap) + 34.0 + pad;
+    let pad = 20.0;
+    let (label_w, chart_w, bar_h, pitch, top) = (pad + 132.0, 430.0, 8.0, 30.0, pad + 74.0);
+    let bottom = top + rows.len() as f64 * pitch - (pitch - bar_h);
+    let width = label_w + chart_w + 92.0 + pad;
+    let height = bottom + 36.0;
     let x_of = |v: f64| label_w + v / max * chart_w;
     let mut s = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{title}: time per scenario against {base}">"#,
         title = escape_html(field),
         base = escape_html(base)
     );
+    // Chosen in OKLCH at the brand hue (258), shipped as sRGB so every renderer agrees.
     s.push_str(
-        "<style>text{font:13px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#0b0b0b}.sub,.axis{fill:#52514e}.axis{font-size:11px}.title{font-size:15px;font-weight:600}\
-         .bg{fill:#fcfcfb}.bar{fill:#8f8e86}.base{fill:#2a78d6}.ref{stroke:#52514e;stroke-dasharray:3 3}\
-         @media (prefers-color-scheme: dark){.bg{fill:#1a1a19}text{fill:#f0efec}.sub,.axis{fill:#c3c2b7}.base{fill:#3987e5}.ref{stroke:#c3c2b7}}</style>",
+        "<style>text{font:12px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#1c222b}\
+         .title{font-size:16px;font-weight:600;letter-spacing:-0.012em}.sub{font-size:11.5px;fill:#656c78}\
+         .num,.axis{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.axis{font-size:10.5px;fill:#656c78}\
+         .rule,.ref{stroke:#d8dde4}.ref{stroke-dasharray:2 3}.track{fill:#eff3f8}.bar{fill:#979fab}\
+         .base{fill:#2460b7}.base+text{fill:#2460b7;font-weight:600}\
+         @media (prefers-color-scheme: dark){text{fill:#e4e8ef}.sub,.axis{fill:#9399a2}.rule,.ref{stroke:#32373e}.track{fill:#1c2127}.bar{fill:#4d5663}.base{fill:#70a6f5}.base+text{fill:#70a6f5}}</style>",
     );
-    let _ = write!(s, r#"<rect class="bg" width="{width}" height="{height}" rx="8"/>"#);
-    let _ = write!(s, r#"<text class="title" x="{pad}" y="{:.1}">{}</text>"#, pad + 18.0, escape_html(field));
     let _ = write!(
         s,
-        r#"<text class="sub" x="{pad}" y="{:.1}">Time per scenario against {}: geometric mean over the scenarios both passed (lower is faster)</text>"#,
-        pad + 38.0,
-        escape_html(base)
+        r#"<text class="title" x="{pad}" y="{:.1}">{}</text><text class="sub" x="{pad}" y="{:.1}">Time per scenario against {}: geometric mean over the scenarios both passed (lower is faster)</text><line class="rule" x1="{pad}" y1="{:.1}" x2="{:.1}" y2="{:.1}"/>"#,
+        pad + 19.0,
+        escape_html(field),
+        pad + 40.0,
+        escape_html(base),
+        pad + 56.0,
+        width - pad,
+        pad + 56.0
     );
+    // The base's own time, as a reference line every bar is read against.
+    let rx = x_of(1.0);
+    let _ = write!(s, r#"<line class="ref" x1="{rx:.1}" y1="{:.1}" x2="{rx:.1}" y2="{bottom:.1}"/>"#, top - 6.0);
     for (i, (tool, v)) in rows.iter().enumerate() {
-        let y = top + i as f64 * (bar_h + gap);
-        let _ = write!(s, r#"<text x="{:.1}" y="{:.1}" text-anchor="end">{}</text>"#, label_w - 10.0, y + bar_h - 4.0, escape_html(tool));
+        let y = top + i as f64 * pitch;
+        let cy = y + bar_h / 2.0 + 4.2;
+        let _ = write!(s, r#"<text x="{:.1}" y="{cy:.1}" text-anchor="end">{}</text>"#, label_w - 12.0, escape_html(tool));
         match v {
             Some(v) => {
                 let class = if tool == base { "bar base" } else { "bar" };
@@ -187,22 +199,18 @@ pub fn relative_chart_svg(field: &str, times: &[(String, Option<f64>)], base: &s
                 let shown = if *v < 2.0 { format!("{v:.2}") } else { format!("{v:.1}") };
                 let _ = write!(
                     s,
-                    r#"<rect class="{class}" x="{label_w}" y="{y:.1}" width="{w:.1}" height="{bar_h}" rx="3"><title>{t}: {v:.2}× {b}'s time</title></rect><text x="{:.1}" y="{:.1}">{shown}×</text>"#,
-                    label_w + w + 6.0,
-                    y + bar_h - 4.0,
+                    r#"<rect class="track" x="{label_w}" y="{y:.1}" width="{chart_w}" height="{bar_h}" rx="4"/><rect class="{class}" x="{label_w}" y="{y:.1}" width="{w:.1}" height="{bar_h}" rx="4"><title>{t}: {v:.2}× {b}'s time</title></rect><text class="num" x="{:.1}" y="{cy:.1}">{shown}×</text>"#,
+                    label_w + w + 8.0,
                     t = escape_html(tool),
                     b = escape_html(base)
                 );
             }
             None => {
-                let _ = write!(s, r#"<text class="sub" x="{label_w}" y="{:.1}">no scenario passed in common</text>"#, y + bar_h - 4.0);
+                let _ = write!(s, r#"<text class="sub" x="{label_w}" y="{cy:.1}">no scenario passed in common</text>"#);
             }
         }
     }
-    // The base's own time, as a reference line through every row.
-    let (rx, bottom) = (x_of(1.0), top + rows.len() as f64 * (bar_h + gap));
-    let _ = write!(s, r#"<line class="ref" x1="{rx:.1}" y1="{:.1}" x2="{rx:.1}" y2="{bottom:.1}"/>"#, top - 6.0);
-    let _ = write!(s, r#"<text class="axis" x="{rx:.1}" y="{:.1}" text-anchor="middle">1× = {}</text>"#, bottom + 16.0, escape_html(base));
+    let _ = write!(s, r#"<text class="axis" x="{rx:.1}" y="{:.1}" text-anchor="middle">1× = {}</text>"#, bottom + 18.0, escape_html(base));
     s.push_str("</svg>");
     s
 }
@@ -229,53 +237,57 @@ pub fn row_name(m: &MetricResult, field: &str) -> String {
 pub fn scenario_scores_svg(field: &str, metrics: &[MetricResult], tools: &[String]) -> String {
     use std::fmt::Write;
     let rows: Vec<&MetricResult> = metrics.iter().filter(|m| is_scenario_time(m)).collect();
-    let pad = 16.0;
-    let (label_w, col_w, row_h, top) = (pad + 210.0, 96.0, 22.0, pad + 76.0);
+    let pad = 20.0;
+    let (label_w, col_w, row_h, top) = (pad + 190.0, 92.0, 24.0, pad + 96.0);
     let width = label_w + col_w * tools.len() as f64 + pad;
-    let height = top + rows.len() as f64 * row_h + 30.0 + pad;
+    let height = top + rows.len() as f64 * row_h + 26.0;
     let mut s = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{title}: every scenario's time per tool">"#,
         title = escape_html(field)
     );
-    // Shades from the fastest (accent) through slower to far slower; a failure is grey.
+    // Chosen in OKLCH at the brand hue (258), shipped as sRGB so every renderer agrees. The
+    // ramp fades toward the page: ink weight marks how far a time is from the row's fastest.
     s.push_str(
-        "<style>text{font:12px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#0b0b0b}.sub{fill:#52514e}.title{font-size:15px;font-weight:600}.head{font-weight:600}         .bg{fill:#fcfcfb}.cell{fill:#efeee9}.best{fill:#2a78d6}.best+text{fill:#fff;font-weight:600}.near{fill:#cfe0f5}.mid{fill:#e6e4dc}.far{fill:#f6e3d3}.fail{fill:#f4f3ef}.fail+text{fill:#8f8e86}         @media (prefers-color-scheme: dark){.bg{fill:#1a1a19}text{fill:#f0efec}.sub{fill:#c3c2b7}.cell{fill:#2a2a28}.best{fill:#3987e5}.near{fill:#24364d}.mid{fill:#33322f}.far{fill:#4a3527}.fail{fill:#222221}.fail+text{fill:#7a7970}}</style>",
+        "<style>text{font:12.5px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#1c222b}\
+         .title{font-size:16px;font-weight:600;letter-spacing:-0.012em}.sub{font-size:11.5px;fill:#656c78}\
+         .head{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;letter-spacing:0.1em;fill:#656c78}\
+         .num,.fail{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}\
+         .rule{stroke:#d8dde4}.best{fill:#2460b7}.best+text{fill:#fafcff;font-weight:600}\
+         .near{fill:#bfd9ff}.mid{fill:#ddebfe}.far{fill:#eff5fe}.fail{fill:#6c727b}\
+         @media (prefers-color-scheme: dark){text{fill:#e4e8ef}.sub,.head{fill:#9399a2}.rule{stroke:#32373e}.best{fill:#70a6f5}.best+text{fill:#0c121a}.near{fill:#213654}.mid{fill:#202b3a}.far{fill:#1d2229}.fail{fill:#7c8188}}</style>",
     );
-    let _ = write!(s, r#"<rect class="bg" width="{width}" height="{height}" rx="8"/>"#);
-    let _ = write!(s, r#"<text class="title" x="{pad}" y="{:.1}">{}: every scenario</text>"#, pad + 18.0, escape_html(field));
     let _ = write!(
         s,
-        r#"<text class="sub" x="{pad}" y="{:.1}">Median seconds over passing runs (lower is faster): the fastest in each row in blue, ✗ too few runs passed</text>"#,
-        pad + 38.0
+        r#"<text class="title" x="{pad}" y="{:.1}">{}: every scenario</text><text class="sub" x="{pad}" y="{:.1}">Median seconds over passing runs, lower is faster.</text><text class="sub" x="{pad}" y="{:.1}">The solid blue is each row's fastest; ✗ means too few runs passed.</text>"#,
+        pad + 19.0,
+        escape_html(field),
+        pad + 40.0,
+        pad + 56.0
     );
+    let _ = write!(s, r#"<text class="head" x="{:.1}" y="{:.1}" text-anchor="end">scenario</text>"#, label_w - 14.0, pad + 80.0);
     for (j, t) in tools.iter().enumerate() {
         let x = label_w + col_w * j as f64 + col_w / 2.0;
-        let _ = write!(s, r#"<text class="head" x="{x:.1}" y="{:.1}" text-anchor="middle">{}</text>"#, top - 8.0, escape_html(t));
+        let _ = write!(s, r#"<text class="head" x="{x:.1}" y="{:.1}" text-anchor="middle">{}</text>"#, pad + 80.0, escape_html(t));
     }
+    let _ = write!(s, r#"<line class="rule" x1="{pad}" y1="{:.1}" x2="{:.1}" y2="{:.1}"/>"#, pad + 88.0, width - pad, pad + 88.0);
     for (i, m) in rows.iter().enumerate() {
         let y = top + i as f64 * row_h;
-        let _ = write!(s, r#"<text x="{:.1}" y="{:.1}" text-anchor="end">{}</text>"#, label_w - 10.0, y + row_h - 7.0, escape_html(&row_name(m, field)));
+        let _ = write!(s, r#"<text x="{:.1}" y="{:.1}" text-anchor="end">{}</text>"#, label_w - 14.0, y + 16.0, escape_html(&row_name(m, field)));
         let best = tools.iter().filter_map(|t| m.values.get(t).copied().flatten()).filter(|v| v.is_finite()).fold(f64::INFINITY, f64::min);
         for (j, t) in tools.iter().enumerate() {
             let x = label_w + col_w * j as f64;
-            let (class, text) = match m.values.get(t).copied().flatten().filter(|v| v.is_finite()) {
-                Some(v) => {
-                    let r = v / best;
-                    let class = if r <= 1.0 + 1e-9 { "cell best" } else if r <= 1.25 { "cell near" } else if r <= 2.0 { "cell mid" } else { "cell far" };
-                    (class, format!("{v:.1} s"))
-                }
-                None => ("cell fail", "✗".to_string()),
-            };
-            let _ = write!(
-                s,
-                r#"<rect class="{class}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="3"/><text x="{:.1}" y="{:.1}" text-anchor="middle">{text}</text>"#,
-                x + 2.0,
-                y + 2.0,
-                col_w - 4.0,
-                row_h - 4.0,
-                x + col_w / 2.0,
-                y + row_h - 7.0
-            );
+            let value = m.values.get(t).copied().flatten().filter(|v| v.is_finite());
+            let tone = value.map(|v| {
+                let r = v / best;
+                if r <= 1.0 + 1e-9 { "cell best" } else if r <= 1.25 { "cell near" } else if r <= 2.0 { "cell mid" } else { "cell far" }
+            });
+            if let Some(tone) = tone {
+                let _ = write!(s, r#"<rect class="{tone}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="2"/>"#, x + 1.0, y + 2.0, col_w - 2.0, row_h - 4.0);
+            }
+            match value {
+                Some(v) => { let _ = write!(s, r#"<text class="num" x="{:.1}" y="{:.1}" text-anchor="end">{v:.1} s</text>"#, x + col_w - 10.0, y + 16.0); }
+                None => { let _ = write!(s, r#"<text class="fail" x="{:.1}" y="{:.1}" text-anchor="end">✗</text>"#, x + col_w - 10.0, y + 16.0); }
+            }
         }
     }
     s.push_str("</svg>");

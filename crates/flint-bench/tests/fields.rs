@@ -75,6 +75,10 @@ fn the_readme_chart_is_a_standalone_svg_with_each_tool_named_and_flint_marked() 
     assert!(svg.contains("prefers-color-scheme: dark"), "readable on GitHub's dark theme");
     assert!(svg.contains("class=\"bar base\""), "flint's bar stands out");
     assert!(svg.contains("no scenario passed in common"), "a tool without a value says why");
+    assert!(svg.contains("ui-monospace"), "numbers are set in a mono face so they line up");
+    assert_eq!(svg.matches("class=\"track\"").count(), 2, "a bar of a timed tool has a track to be read against");
+    assert_eq!(svg.matches("class=\"rule\"").count(), 1, "one hairline under the title, no card");
+    assert!(!svg.contains("class=\"bg\""), "the figure inherits the page, it does not paint a card");
 }
 
 use flint_bench::fields::scenario_scores_svg;
@@ -98,6 +102,9 @@ fn every_scenarios_scores_are_one_chart_a_row_each_the_fastest_marked() {
     assert_eq!(svg.matches("class=\"cell best\"").count(), 2, "the fastest in each row");
     assert!(svg.contains("✗"), "a tool that passed no run says so");
     assert!(svg.contains("prefers-color-scheme: dark"));
+    assert!(svg.contains("ui-monospace"), "numbers are set in a mono face so they line up");
+    assert_eq!(svg.matches("class=\"rule\"").count(), 1, "a rule separates the headers from the rows");
+    assert!(!svg.contains("class=\"bg\""), "the figure inherits the page, it does not paint a card");
 }
 
 #[test]
